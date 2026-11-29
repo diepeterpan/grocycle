@@ -257,8 +257,10 @@ ContainerResolution resolve_containers_for_path(const std::string &raw_path, con
             std::string snap_id = (slash == std::string::npos) ? rest : rest.substr(0, slash);
             if (!snap_id.empty()) {
                 int rc = 0;
+                std::string mounts_file =
+                    (access("/host/proc/mounts", R_OK) == 0) ? "/host/proc/mounts" : "/proc/mounts";
                 std::string mounts =
-                    run_command_capture("grep 'snapshots/" + snap_id + "/fs' /proc/mounts 2>/dev/null", rc);
+                    run_command_capture("grep 'snapshots/" + snap_id + "/fs' " + mounts_file + " 2>/dev/null", rc);
                 if (!mounts.empty()) {
                     bool matched_container = false;
                     if (!docker_socket.empty() && access(docker_socket.c_str(), F_OK) == 0) {
@@ -267,16 +269,9 @@ ContainerResolution resolve_containers_for_path(const std::string &raw_path, con
                             try {
                                 json containers = json::parse(c_body);
                                 if (containers.is_array()) {
-                                    std::string needle = "snapshots/" + snap_id + "/fs";
                                     for (const auto &c : containers) {
                                         std::string cid = c.value("Id", "");
-                                        if (cid.empty()) {
-                                            continue;
-                                        }
-                                        std::string dummy_warn;
-                                        std::string insp =
-                                            query_docker_socket(docker_socket, "/containers/" + cid + "/json", dummy_warn);
-                                        if (insp.find(needle) != std::string::npos) {
+                                        if (!cid.empty() && mounts.find(cid) != std::string::npos) {
                                             std::string cname = cid.substr(0, std::min<size_t>(12, cid.size()));
                                             if (c.contains("Names") && c["Names"].is_array() && !c["Names"].empty()) {
                                                 cname = strip_leading_slash(c["Names"][0].get<std::string>());

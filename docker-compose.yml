@@ -15,6 +15,8 @@ services:
       - "grocycle_logs:/var/log"
       # Optional: Docker socket (read-only) for [I]nfo container name resolution
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      # Optional: Host /proc/mounts (read-only) for [I]nfo containerd snapshot resolution
+      - "/proc/mounts:/host/proc/mounts:ro"
     environment:
       - HOST_MONITOR_PATH=${HOST_MONITOR_PATH:-/}
       - CONTAINER_MONITOR_PATH=${CONTAINER_MONITOR_PATH:-/monitored}
