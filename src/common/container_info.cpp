@@ -260,7 +260,39 @@ ContainerResolution resolve_containers_for_path(const std::string &raw_path, con
                 std::string mounts =
                     run_command_capture("grep 'snapshots/" + snap_id + "/fs' /proc/mounts 2>/dev/null", rc);
                 if (!mounts.empty()) {
-                    add_unique(res.container_names, "active-overlay-snapshot:" + snap_id);
+                    bool matched_container = false;
+                    if (!docker_socket.empty() && access(docker_socket.c_str(), F_OK) == 0) {
+                        std::string c_body = query_docker_socket(docker_socket, "/containers/json", res.warning);
+                        if (!c_body.empty()) {
+                            try {
+                                json containers = json::parse(c_body);
+                                if (containers.is_array()) {
+                                    std::string needle = "snapshots/" + snap_id + "/fs";
+                                    for (const auto &c : containers) {
+                                        std::string cid = c.value("Id", "");
+                                        if (cid.empty()) {
+                                            continue;
+                                        }
+                                        std::string dummy_warn;
+                                        std::string insp =
+                                            query_docker_socket(docker_socket, "/containers/" + cid + "/json", dummy_warn);
+                                        if (insp.find(needle) != std::string::npos) {
+                                            std::string cname = cid.substr(0, std::min<size_t>(12, cid.size()));
+                                            if (c.contains("Names") && c["Names"].is_array() && !c["Names"].empty()) {
+                                                cname = strip_leading_slash(c["Names"][0].get<std::string>());
+                                            }
+                                            add_unique(res.container_names, cname);
+                                            matched_container = true;
+                                        }
+                                    }
+                                }
+                            } catch (...) {
+                            }
+                        }
+                    }
+                    if (!matched_container) {
+                        add_unique(res.container_names, "active-overlay-snapshot:" + snap_id);
+                    }
                 } else {
                     add_unique(res.container_names, "[Inactive/Stopped Layer or Dangling Snapshot]");
                 }
