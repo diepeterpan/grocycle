@@ -73,6 +73,7 @@ add_custom_target(generate_version_header
 # Common library (shared between daemon and CLI)
 add_library(grocycle_core STATIC
     src/common/config.cpp
+    src/common/container_info.cpp
     src/common/utils.cpp
     src/db/storage_engine.cpp
     src/ipc/unix_socket.cpp
@@ -139,6 +140,7 @@ add_test(NAME test_growth COMMAND test_growth)
 # ==============================================================================
 set(GROCYCLE_SOURCES
     src/common/config.cpp
+    src/common/container_info.cpp
     src/common/utils.cpp
     src/db/storage_engine.cpp
     src/ipc/unix_socket.cpp

@@ -37,15 +37,37 @@ bool StorageEngine::execute_sql(const std::string &sql) {
     return true;
 }
 
-bool StorageEngine::initialize() {
+bool StorageEngine::initialize(bool read_only) {
     std::lock_guard<std::recursive_mutex> lock(db_mutex_);
-    utils::ensure_parent_dir(db_path_);
+    if (!read_only) {
+        utils::ensure_parent_dir(db_path_);
+    }
 
-    int rc = sqlite3_open_v2(db_path_.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-                             nullptr);
+    int flags = read_only ? (SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX)
+                          : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX);
+    int rc = sqlite3_open_v2(db_path_.c_str(), &db_, flags, nullptr);
     if (rc != SQLITE_OK) {
-        std::cerr << "Failed to open SQLite database: " << sqlite3_errmsg(db_) << std::endl;
+        if (!read_only) {
+            std::cerr << "Failed to open SQLite database: " << (db_ ? sqlite3_errmsg(db_) : "unknown error")
+                      << std::endl;
+        }
         return false;
+    }
+
+    if (read_only) {
+        execute_sql("PRAGMA busy_timeout = 5000;");
+        sqlite3_stmt *stmt = nullptr;
+        const char *check_sql = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshots' LIMIT 1;";
+        bool has_schema = false;
+        if (sqlite3_prepare_v2(db_, check_sql, -1, &stmt, nullptr) == SQLITE_OK) {
+            has_schema = (sqlite3_step(stmt) == SQLITE_ROW);
+            sqlite3_finalize(stmt);
+        }
+        if (!has_schema) {
+            close();
+            return false;
+        }
+        return true;
     }
 
     // Set Pragmas for performance and concurrency
@@ -522,7 +544,7 @@ std::vector<GrowthEntry> StorageEngine::get_fastest_growing(int64_t /*root_id*/,
 
 std::vector<GrowthEntry> StorageEngine::get_children_growth(int64_t root_id, int64_t earlier_snapshot_id,
                                                             int64_t later_snapshot_id, int64_t parent_path_id) {
-    return get_fastest_growing(root_id, earlier_snapshot_id, later_snapshot_id, parent_path_id, true, 200);
+    return get_fastest_growing(root_id, earlier_snapshot_id, later_snapshot_id, parent_path_id, true, 2000);
 }
 
 size_t StorageEngine::prune_old_snapshots(int retention_days) {

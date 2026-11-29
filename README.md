@@ -228,6 +228,7 @@ Viewing: /var/log | Snapshots: #12 -> #13 (4 entries)   Enter: Drilldown | Backs
 | `1` – `6` | Quick-switch time window (`10m`, `1h`, `6h`, `24h`, `7d`, `30d`) |
 | `7` / `C` | Open **Custom Snapshot Comparison** modal (`[7:custom]`) |
 | `T` / `t` | Open **Top 10 Live Files** modal (`[T: Top 10 live]`) |
+| `I` / `i` | Open **Directory Information** modal (`[I]nfo`): creation date, original/current/difference size, container name(s) for `/var/lib/docker`, `/var/lib/containerd`, `/opt/`, and top 3 largest files |
 | `G` / `g` | Sort by **Absolute Growth Delta** (Default) |
 | `R` / `r` | Sort by **Growth Rate** (Bytes per hour) |
 | `S` / `s` | Sort by **Current Total Size** |
@@ -274,7 +275,7 @@ The Web Terminal UI provides native, low-latency mouse interactions with visual 
 | :--- | :--- | :--- |
 | **Left Click** | **Directory Row** in Tree | **Select & Drill Down**: Instantly focuses the folder row and drills down (equivalent to `Enter`). |
 | **Right Click** | Anywhere in Explorer | **Navigate Back / Up**: Navigates back up to the parent directory level (equivalent to `Backspace`). |
-| **Left Click** | Toolbar & Header Buttons | Activates shortcuts directly: `[T: Top 10 live]`, `[M/F2: Settings]`, `[1:10m]`–`[7:custom]`, Sorts `[G] [R] [S] [N]`, `[Q: Quit]`. |
+| **Left Click** | Toolbar & Header Buttons | Activates shortcuts directly: `[T: Top 10 live]`, `[M/F2: Settings]`, `[1:10m]`–`[7:custom]`, Sorts `[G] [R] [S] [N]`, `[I]nfo`, `[Q: Quit]`. |
 | **Left Click** | Modal Dialog Buttons | Clicks `[A] Apply Comparison`, `[C/ESC] Cancel` / `Close`, and `[R] Rescan` directly. |
 | **Left Click** | Snapshot Rows (`[7:custom]`) | Selects specific historical scan baseline or target deterministically. |
 | **Mouse Wheel** | Snapshot Lists (`[7:custom]`) | Smoothly scrolls the Start or End snapshot list up or down under cursor. |
@@ -379,6 +380,7 @@ The system configuration file resides at `/etc/grocycle/config.json` (or `~/.con
 {
     "db_path": "/var/lib/grocycle/grocycle.db",
     "socket_path": "/run/grocycle/grocycle.sock",
+    "docker_socket": "/var/run/docker.sock",
     "log_file": "/var/log/grocycle.log",
     "scan_interval_seconds": 3600,
     "sleep_every_n_dirs": 250,
@@ -403,6 +405,7 @@ The system configuration file resides at `/etc/grocycle/config.json` (or `~/.con
 | :--- | :--- | :--- | :--- |
 | `db_path` | String | `/var/lib/grocycle/grocycle.db` | Path to SQLite database file. |
 | `socket_path` | String | `/run/grocycle/grocycle.sock` | Unix domain socket for IPC commands. |
+| `docker_socket` | String | `/var/run/docker.sock` | Docker Unix socket used by `[I]nfo` to resolve container names (mount `/var/run/docker.sock:/var/run/docker.sock:ro` when running in Docker). |
 | `scan_interval_seconds`| Integer| `3600` (1 hour) | Seconds between scans (Min: `600`, Max: `2592000`). |
 | `retention_days` | Integer | `30` | Snapshot retention period in days (Min: `1`, Max: `365`). |
 | `sleep_every_n_dirs` | Integer | `250` | Traversal batch threshold before sleeping. |
@@ -440,7 +443,7 @@ Yes. If run as an unprivileged user, Grocycle defaults to user-local paths:
 - Database: `~/.local/share/grocycle/grocycle.db`
 - Socket: `~/.cache/grocycle/grocycle.sock`
 
-Note: Running as an unprivileged user will only measure directories that your user account has read permissions to traverse. To measure system directories (e.g. `/var/log`, `/var/lib/docker`), run `grocycled` as root or grant `CAP_DAC_READ_SEARCH`.
+Note: By default, `grocycle` uses `/etc/grocycle/config.json` (override with `-c <path>`). `grocycle.service` runs as `root` (group `grocycle`, `UMask=0007`) so `grocycled` can traverse restricted system and container directories (`/var/log`, `/var/lib/docker`, `/var/lib/containerd`) and query `/var/run/docker.sock` for `[I]nfo` container resolution. To let a non-root user run `grocycle` without `sudo`, add them to the `grocycle` group: `sudo usermod -aG grocycle $USER` (then re-login or run `newgrp grocycle`).
 
 #### Q: How do I verify the daemon is responsive?
 Run `grocycle service status`. If the daemon is running, it will return the PID, interval, active scan state, and last scan timestamp.

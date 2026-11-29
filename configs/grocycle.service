@@ -4,6 +4,11 @@ After=network.target local-fs.target
 
 [Service]
 Type=simple
+User=root
+Group=grocycle
+UMask=0007
+RuntimeDirectory=grocycle
+StateDirectory=grocycle
 ExecStart=/usr/local/bin/grocycled -f -c /etc/grocycle/config.json
 Restart=on-failure
 RestartSec=10

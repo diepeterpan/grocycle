@@ -1,4 +1,21 @@
 #include "cli/cli_commands.hpp"
+#include <cerrno>
+#include <iostream>
+#include <unistd.h>
+
+namespace {
+bool check_socket_permission(const std::string &socket_path) {
+    if (access(socket_path.c_str(), F_OK) == 0 && access(socket_path.c_str(), R_OK | W_OK) != 0 &&
+        (errno == EACCES || errno == EPERM)) {
+        std::cerr << "grocycled service: UNKNOWN (Permission denied accessing " << socket_path << ")\n"
+                  << "To query/manage the service without sudo, add your user to the 'grocycle' group:\n"
+                  << "  sudo usermod -aG grocycle $USER\n"
+                  << "(Then log out and back in, or run: newgrp grocycle)\n";
+        return false;
+    }
+    return true;
+}
+} // namespace
 #include "common/utils.hpp"
 #include "db/storage_engine.hpp"
 #include "ipc/unix_socket.hpp"
@@ -100,6 +117,9 @@ int run_top_command(const Config &cfg, const std::string &window_str, const std:
 
 int run_service_command(const Config &cfg, const std::string &action, const std::string & /*extra_arg*/
 ) {
+    if (!check_socket_permission(cfg.socket_path)) {
+        return 1;
+    }
     ipc::SocketClient client(cfg.socket_path);
 
     if (action == "status") {
@@ -174,6 +194,9 @@ int run_service_command(const Config &cfg, const std::string &action, const std:
 int run_config_command(Config &cfg, const std::string &config_file, const std::string &action, const std::string &val1,
                        const std::string & /*val2*/
 ) {
+    if (!check_socket_permission(cfg.socket_path)) {
+        return 1;
+    }
     ipc::SocketClient client(cfg.socket_path);
 
     if (action == "set-interval") {
@@ -287,6 +310,9 @@ int run_clean_command(const Config &cfg, bool force) {
         }
     }
 
+    if (!check_socket_permission(cfg.socket_path)) {
+        return 1;
+    }
     ipc::SocketClient client(cfg.socket_path);
     if (client.is_daemon_running()) {
         std::cout << "Connecting to running grocycled daemon..." << std::endl;

@@ -13,6 +13,8 @@ services:
       - "grocycle_data:/var/lib/grocycle"
       # Persistent logs volume
       - "grocycle_logs:/var/log"
+      # Optional: Docker socket (read-only) for [I]nfo container name resolution
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
     environment:
       - HOST_MONITOR_PATH=${HOST_MONITOR_PATH:-/}
       - CONTAINER_MONITOR_PATH=${CONTAINER_MONITOR_PATH:-/monitored}

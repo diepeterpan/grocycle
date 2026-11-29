@@ -63,6 +63,8 @@ Config Config::load_from_file(const std::string &path) {
                 cfg.db_path = j["db_path"];
             if (j.contains("socket_path"))
                 cfg.socket_path = j["socket_path"];
+            if (j.contains("docker_socket"))
+                cfg.docker_socket = j["docker_socket"];
             if (j.contains("log_file"))
                 cfg.log_file = j["log_file"];
             if (j.contains("scan_interval_seconds"))
@@ -101,6 +103,7 @@ bool Config::save_to_file(const std::string &path) const {
         json j;
         j["db_path"] = db_path;
         j["socket_path"] = socket_path;
+        j["docker_socket"] = docker_socket;
         j["log_file"] = log_file;
         j["scan_interval_seconds"] = scan_interval_seconds;
         j["retention_days"] = retention_days;

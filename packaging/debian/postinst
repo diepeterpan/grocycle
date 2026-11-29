@@ -3,8 +3,12 @@ set -e
 
 case "$1" in
     configure)
+        # Create grocycle group if it doesn't exist
+        getent group grocycle >/dev/null 2>&1 || groupadd -r grocycle
+
         # Create directories with secure permissions
         mkdir -p /var/lib/grocycle
+        chown -R root:grocycle /var/lib/grocycle
         chmod 0750 /var/lib/grocycle
         mkdir -p /etc/grocycle
 
@@ -13,6 +17,11 @@ case "$1" in
             if [ -f /usr/share/grocycle/config.json.example ]; then
                 cp /usr/share/grocycle/config.json.example /etc/grocycle/config.json
             fi
+        fi
+
+        # Grant CAP_DAC_READ_SEARCH to grocycle CLI so TUI can inspect restricted dirs without sudo
+        if command -v setcap >/dev/null 2>&1 && [ -f /usr/local/bin/grocycle ]; then
+            setcap cap_dac_read_search+ep /usr/local/bin/grocycle || true
         fi
 
         # Reload systemd and enable/start service

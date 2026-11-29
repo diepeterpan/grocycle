@@ -67,7 +67,7 @@ public:
     StorageEngine(const StorageEngine &) = delete;
     StorageEngine &operator=(const StorageEngine &) = delete;
 
-    bool initialize();
+    bool initialize(bool read_only = false);
     void close();
 
     // Roots

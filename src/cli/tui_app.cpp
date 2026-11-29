@@ -1,6 +1,7 @@
 #include "tui/tui_app.hpp"
 #include "common/version.hpp"
 #include "common/utils.hpp"
+#include "common/container_info.hpp"
 #include "db/storage_engine.hpp"
 #include "ipc/unix_socket.hpp"
 
@@ -39,8 +40,12 @@ enum class SortMode { GrowthDelta, GrowthRate, TotalSize, Alphabetical };
 
 int launch_tui(const Config &cfg) {
     db::StorageEngine storage(cfg.db_path);
-    if (!storage.initialize()) {
-        std::cerr << "Cannot open database at: " << cfg.db_path << std::endl;
+    if (!storage.initialize(true)) {
+        std::cerr << "Cannot open database at: " << cfg.db_path << "\n"
+                  << "The grocycle daemon may not be running or has not completed its first scan yet.\n"
+                  << "Check daemon status with:\n"
+                  << "  sudo systemctl status grocycle\n"
+                  << "  grocycle service status\n";
         return 1;
     }
 
@@ -73,6 +78,17 @@ int launch_tui(const Config &cfg) {
     bool show_settings_modal = false;
     bool show_custom_modal = false;
     bool show_top10_modal = false;
+    bool show_info_modal = false;
+
+    // Directory Info modal state
+    std::string info_dir_name;
+    std::string info_dir_path;
+    int64_t info_created_ts = 0;
+    uint64_t info_orig_size = 0;
+    uint64_t info_curr_size = 0;
+    int64_t info_diff = 0;
+    utils::ContainerResolution info_containers;
+    std::vector<utils::FileInfoEntry> info_top_files;
 
     // Top 10 files live scan state
     struct FileEntry {
@@ -92,9 +108,21 @@ int launch_tui(const Config &cfg) {
         top10_path_exists = true;
 
         std::error_code ec;
-        if (!fs::exists(top10_target_path, ec) || !fs::is_directory(top10_target_path, ec)) {
+        bool exists = fs::exists(top10_target_path, ec);
+        if (ec.value() == EACCES || ec.value() == EPERM) {
             top10_path_exists = false;
-            top10_error_msg = "Directory does not exist on disk: " + top10_target_path;
+            top10_error_msg =
+                "Permission denied accessing: " + top10_target_path + " (run with sudo or CAP_DAC_READ_SEARCH)";
+            return;
+        }
+        if (!exists || !fs::is_directory(top10_target_path, ec)) {
+            top10_path_exists = false;
+            if (ec.value() == EACCES || ec.value() == EPERM) {
+                top10_error_msg =
+                    "Permission denied accessing: " + top10_target_path + " (run with sudo or CAP_DAC_READ_SEARCH)";
+            } else {
+                top10_error_msg = "Directory does not exist on disk: " + top10_target_path;
+            }
             return;
         }
 
@@ -227,6 +255,32 @@ int launch_tui(const Config &cfg) {
         current_later_snap_ts = later_snap_ts;
 
         items = storage.get_children_growth(current_root_id, earlier_snap_id, later_snap_id, current_path_id);
+
+        if (items.empty() && !path_name_stack.empty()) {
+            const std::string &cur_dir = path_name_stack.back();
+            const std::string suffix = "/blobs/sha256";
+            if (cur_dir.size() >= suffix.size() &&
+                cur_dir.compare(cur_dir.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                std::error_code ec;
+                for (const auto &entry :
+                     fs::directory_iterator(cur_dir, fs::directory_options::skip_permission_denied, ec)) {
+                    if (ec) {
+                        break;
+                    }
+                    std::error_code f_ec;
+                    if (entry.is_regular_file(f_ec) && !f_ec) {
+                        db::GrowthEntry fe;
+                        fe.name = entry.path().filename().string();
+                        fe.full_path = entry.path().string();
+                        fe.current_allocated = static_cast<int64_t>(entry.file_size(f_ec));
+                        fe.is_directory = false;
+                        if (!f_ec) {
+                            items.push_back(std::move(fe));
+                        }
+                    }
+                }
+            }
+        }
 
         // Sort items
         std::sort(items.begin(), items.end(), [&](const db::GrowthEntry &a, const db::GrowthEntry &b) {
@@ -385,8 +439,9 @@ int launch_tui(const Config &cfg) {
         // Status bar with item position counter
         std::string pos_info =
             items.empty() ? "" : (" [" + std::to_string(selected_item + 1) + "/" + std::to_string(items.size()) + "] ");
-        auto footer = hbox({text(status_msg) | color(Color::White) | dim, text(pos_info) | bold | color(Color::Cyan),
-                            filler(), text("Enter: Drilldown | Backspace: Up | Arrows: Move") | dim});
+        auto footer =
+            hbox({text(status_msg) | color(Color::White) | dim | flex, text(pos_info) | bold | color(Color::Cyan),
+                  text(" "), text("Enter: Drilldown | Backspace: Up | Arrows: Move | [I]nfo") | dim});
 
         auto main_view = vbox({header, separator(), breadcrumbs, toolbar, dates_line, separator(), col_headers,
                                vbox(std::move(rows)) | yflex, separator(), footer});
@@ -520,6 +575,62 @@ int launch_tui(const Config &cfg) {
             modal_elements.push_back(text("Press [ESC] or [M] to return to explorer.") | dim | center);
 
             auto modal_content = vbox(std::move(modal_elements)) | size(WIDTH, EQUAL, 64) |
+                                 bgcolor(Color::RGB(20, 20, 24)) | color(Color::White) | borderHeavy |
+                                 color(Color::Cyan) | clear_under;
+
+            return dbox({main_view | dim, modal_content | center});
+        }
+
+        if (show_info_modal) {
+            std::string created_str = (info_created_ts > 0) ? utils::format_timestamp(info_created_ts) : "N/A";
+            std::string diff_sign = (info_diff > 0) ? "+" : ((info_diff < 0) ? "-" : "");
+            uint64_t abs_diff = static_cast<uint64_t>(info_diff < 0 ? -info_diff : info_diff);
+            Color diff_color = (info_diff > 0) ? Color::RedLight : ((info_diff < 0) ? Color::GreenLight : Color::White);
+
+            Elements info_elements = {
+                text(" Directory Information ") | bold | center | color(Color::Cyan),
+                separator(),
+                hbox({text("  Name:          ") | bold, text(info_dir_name) | color(Color::YellowLight)}),
+                hbox({text("  Path:          ") | bold, text(info_dir_path) | dim}),
+                hbox({text("  Date Created:  ") | bold, text(created_str)}),
+                separator(),
+                hbox({text("  Original Size: ") | bold, text(utils::format_bytes(info_orig_size))}),
+                hbox({text("  Current Size:  ") | bold, text(utils::format_bytes(info_curr_size))}),
+                hbox({text("  Difference:    ") | bold,
+                      text(diff_sign + utils::format_bytes(abs_diff)) | bold | color(diff_color)}),
+            };
+
+            if (!info_containers.container_names.empty()) {
+                info_elements.push_back(separator());
+                bool is_images = (info_dir_path.find("/blobs/sha256/") != std::string::npos);
+                info_elements.push_back(text(is_images ? " Image(s): " : " Container(s): ") | bold |
+                                        color(Color::Green));
+                for (const auto &cname : info_containers.container_names) {
+                    info_elements.push_back(hbox({text("    • "), text(" " + cname + " ") | bold | color(Color::Black) |
+                                                                      bgcolor(Color::Green)}));
+                }
+            }
+            if (!info_containers.warning.empty()) {
+                info_elements.push_back(separator());
+                info_elements.push_back(hbox({text("  Warning: ") | bold | color(Color::Yellow),
+                                              text(info_containers.warning) | color(Color::Yellow)}));
+            }
+
+            if (screen.dimy() >= 28 && !info_top_files.empty()) {
+                info_elements.push_back(separator());
+                info_elements.push_back(text(" Top 3 Largest Files: ") | bold | color(Color::Cyan));
+                for (const auto &f : info_top_files) {
+                    std::string f_date = (f.created_ts > 0) ? utils::format_timestamp(f.created_ts) : "N/A";
+                    info_elements.push_back(
+                        hbox({text("  " + f.filename) | flex, text(f_date) | dim | size(WIDTH, EQUAL, 21),
+                              text(utils::format_bytes(f.size)) | bold | size(WIDTH, EQUAL, 12)}));
+                }
+            }
+
+            info_elements.push_back(separator());
+            info_elements.push_back(text("[ESC] Close") | dim | center);
+
+            auto modal_content = vbox(std::move(info_elements)) | size(WIDTH, EQUAL, 72) |
                                  bgcolor(Color::RGB(20, 20, 24)) | color(Color::White) | borderHeavy |
                                  color(Color::Cyan) | clear_under;
 
@@ -706,7 +817,7 @@ int launch_tui(const Config &cfg) {
             modal_els.push_back(text("At least 2 completed scans (at different times) are required.") |
                                 color(Color::YellowLight));
             modal_els.push_back(separator());
-            modal_els.push_back(hbox({filler(), text("[ [C/ESC] Cancel ]") | bold, filler()}));
+            modal_els.push_back(hbox({filler(), text("[C/ESC] Cancel") | bold, filler()}));
         } else {
             modal_els.push_back(render_scan_list("Start Scan (Earlier / Baseline):", 0));
             modal_els.push_back(separator());
@@ -731,8 +842,8 @@ int launch_tui(const Config &cfg) {
                                                         : text(modal_error_msg) | color(Color::RedLight) | bold);
 
             modal_els.push_back(separator());
-            modal_els.push_back(hbox({filler(), text("[ [A] Apply Comparison ]") | bold | color(Color::GreenLight),
-                                      text("     "), text("[ [C/ESC] Cancel ]") | bold, filler()}));
+            modal_els.push_back(hbox({filler(), text("[A] Apply Comparison") | bold | color(Color::GreenLight),
+                                      text("     "), text("[C/ESC] Cancel") | bold, filler()}));
             modal_els.push_back(separator());
             modal_els.push_back(text("Tab/←→: switch list | ↑↓ PgUp/PgDn: move | A/Enter: apply | Esc: close") | dim |
                                 center);
@@ -759,7 +870,7 @@ int launch_tui(const Config &cfg) {
             modal_els.push_back(text("  ⚠️  " + top10_error_msg) | bold | color(Color::RedLight));
             modal_els.push_back(text(""));
             modal_els.push_back(separator());
-            modal_els.push_back(hbox({filler(), text("[ [C/ESC] Close ]") | bold, filler()}));
+            modal_els.push_back(hbox({filler(), text("[C/ESC] Close") | bold, filler()}));
             modal_els.push_back(separator());
             modal_els.push_back(text("Press [ESC] or [C] or Click Close to return.") | dim | center);
         } else if (top10_files.empty()) {
@@ -767,7 +878,7 @@ int launch_tui(const Config &cfg) {
             modal_els.push_back(text("  (No regular files found directly in this directory)") | dim | center);
             modal_els.push_back(text(""));
             modal_els.push_back(separator());
-            modal_els.push_back(hbox({filler(), text("[ [C/ESC] Close ]") | bold, filler()}));
+            modal_els.push_back(hbox({filler(), text("[C/ESC] Close") | bold, filler()}));
             modal_els.push_back(separator());
             modal_els.push_back(text("Press [ESC] or [C] or Click Close to return.") | dim | center);
         } else {
@@ -800,8 +911,8 @@ int launch_tui(const Config &cfg) {
             }
 
             modal_els.push_back(separator());
-            modal_els.push_back(hbox({filler(), text("[ [R] Rescan ]") | bold | color(Color::Cyan), text("     "),
-                                      text("[ [C/ESC] Close ]") | bold, filler()}));
+            modal_els.push_back(hbox({filler(), text("[R] Rescan") | bold | color(Color::Cyan), text("     "),
+                                      text("[C/ESC] Close") | bold, filler()}));
             modal_els.push_back(separator());
             modal_els.push_back(text("Press [ESC] or [C] or Click Close to return to explorer.") | dim | center);
         }
@@ -896,6 +1007,15 @@ int launch_tui(const Config &cfg) {
             return false;
         }
 
+        if (show_info_modal) {
+            if (event == Event::Escape || event == Event::Character('q') || event == Event::Character('i') ||
+                event == Event::Character('I')) {
+                show_info_modal = false;
+                return true;
+            }
+            return true;
+        }
+
         if (event == Event::Character('q')) {
             screen.ExitLoopClosure()();
             return true;
@@ -931,6 +1051,9 @@ int launch_tui(const Config &cfg) {
         if (event == Event::Return || event == Event::ArrowRight || event == Event::Character('l')) {
             if (!items.empty() && selected_item < static_cast<int>(items.size())) {
                 const auto &item = items[selected_item];
+                if (!item.is_directory) {
+                    return true;
+                }
                 nav_stack.push_back(current_path_id);
                 path_name_stack.push_back(item.full_path);
                 current_path_id = item.path_id;
@@ -1023,6 +1146,23 @@ int launch_tui(const Config &cfg) {
         // Modal / Settings
         if (event == Event::Character('m') || event == Event::Character('M') || event == Event::F2) {
             show_settings_modal = !show_settings_modal;
+            return true;
+        }
+        // Directory Info modal
+        if (event == Event::Character('i') || event == Event::Character('I')) {
+            if (!items.empty() && selected_item >= 0 && selected_item < static_cast<int>(items.size())) {
+                const auto &item = items[selected_item];
+                info_dir_name = item.name;
+                info_dir_path = item.full_path;
+                info_created_ts = utils::get_path_created_time(item.full_path);
+                info_orig_size =
+                    static_cast<uint64_t>(std::max<int64_t>(0, item.current_allocated - item.delta_allocated));
+                info_curr_size = static_cast<uint64_t>(std::max<int64_t>(0, item.current_allocated));
+                info_diff = item.delta_allocated;
+                info_containers = utils::resolve_containers_for_path(item.full_path, cfg.docker_socket);
+                info_top_files = utils::get_top_largest_files(item.full_path, 3);
+                show_info_modal = true;
+            }
             return true;
         }
         if (event == Event::Character('r')) {

@@ -10,6 +10,7 @@ namespace grocycle {
 struct Config {
     std::string db_path = "/var/lib/grocycle/grocycle.db";
     std::string socket_path = "/run/grocycle/grocycle.sock";
+    std::string docker_socket = "/var/run/docker.sock";
     std::string log_file = "/var/log/grocycle.log";
 
     // Interval between scans (seconds). Range: 10 mins (600s) to 30 days (2592000s)

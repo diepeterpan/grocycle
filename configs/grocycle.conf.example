@@ -1,6 +1,7 @@
 {
     "db_path": "/var/lib/grocycle/grocycle.db",
     "socket_path": "/run/grocycle/grocycle.sock",
+    "docker_socket": "/var/run/docker.sock",
     "log_file": "/var/log/grocycle.log",
     "scan_interval_seconds": 3600,
     "retention_days": 30,

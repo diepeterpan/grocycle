@@ -1,4 +1,6 @@
 #include "common/config.hpp"
+#include <unistd.h>
+#include <cerrno>
 #include "common/version.hpp"
 #include "cli/cli_commands.hpp"
 #include "tui/tui_app.hpp"
@@ -13,9 +15,7 @@ int main(int argc, char **argv) {
     app.set_version_flag("-v,--version", std::string("grocycle ") + grocycle::version::FULL_VERSION_STRING);
 
     std::string config_path = "";
-    app.add_option(
-        "-c,--config", config_path,
-        "Path to JSON configuration file (default: ~/.config/grocycle/config.json or /etc/grocycle/config.json)");
+    app.add_option("-c,--config", config_path, "Path to JSON configuration file (default: /etc/grocycle/config.json)");
 
     // 1. top
     auto top_sub = app.add_subcommand("top", "Show fastest growing directories in terminal (table or JSON)\n"
@@ -137,9 +137,31 @@ int main(int argc, char **argv) {
     CLI11_PARSE(app, argc, argv);
 
     if (config_path.empty()) {
-        config_path = grocycle::Config::default_user_config_path();
+        config_path = "/etc/grocycle/config.json";
     }
+
+    if (access(config_path.c_str(), F_OK) == 0 && access(config_path.c_str(), R_OK) != 0 &&
+        (errno == EACCES || errno == EPERM)) {
+        std::cerr << "Warning: Permission denied reading config file '" << config_path << "'.\n"
+                  << "To access the system grocycle instance without sudo, add your user to the 'grocycle' group:\n"
+                  << "  sudo usermod -aG grocycle $USER\n"
+                  << "(Then log out and back in, or run: newgrp grocycle)\n"
+                  << "Alternatively, specify an alternative config file with: -c <path>\n";
+        return 1;
+    }
+
     grocycle::Config cfg = grocycle::Config::load_from_file(config_path);
+
+    if ((access(cfg.db_path.c_str(), F_OK) == 0 && access(cfg.db_path.c_str(), R_OK) != 0 &&
+         (errno == EACCES || errno == EPERM)) ||
+        (access(cfg.db_path.c_str(), F_OK) != 0 && (errno == EACCES || errno == EPERM))) {
+        std::cerr << "Warning: Permission denied accessing database '" << cfg.db_path << "'.\n"
+                  << "To access the system grocycle database without sudo, add your user to the 'grocycle' group:\n"
+                  << "  sudo usermod -aG grocycle $USER\n"
+                  << "(Then log out and back in, or run: newgrp grocycle)\n"
+                  << "Alternatively, specify an alternative config file with: -c <path>\n";
+        return 1;
+    }
 
     if (top_sub->parsed()) {
         return grocycle::cli::run_top_command(cfg, window, path_filter, limit, format);

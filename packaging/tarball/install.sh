@@ -14,8 +14,13 @@ install -m 755 "${SCRIPT_DIR}/bin/grocycled" /usr/local/bin/grocycled
 
 echo "==> Setting up configuration and data directories..."
 mkdir -p /etc/grocycle
+getent group grocycle >/dev/null 2>&1 || groupadd -r grocycle
 mkdir -p /var/lib/grocycle
+chown -R root:grocycle /var/lib/grocycle
 chmod 0750 /var/lib/grocycle
+if command -v setcap >/dev/null 2>&1 && [ -f /usr/local/bin/grocycle ]; then
+    setcap cap_dac_read_search+ep /usr/local/bin/grocycle || true
+fi
 
 if [ ! -f /etc/grocycle/config.json ]; then
     install -m 644 "${SCRIPT_DIR}/configs/grocycle.conf.example" /etc/grocycle/config.json
