@@ -13,6 +13,7 @@ jobs:
   release:
     name: Build & Publish Release
     runs-on: ubuntu-latest
+    container: debian:trixie-slim
 
     steps:
       - name: Checkout repository
@@ -30,8 +31,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get update
+          apt-get install -y --no-install-recommends \
             build-essential \
             cmake \
             libsqlite3-dev \
